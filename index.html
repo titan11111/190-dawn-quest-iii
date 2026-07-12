@@ -1,0 +1,497 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#000000">
+  <meta name="description" content="3分で魔王に挑む、スマホ対応の8-bitコマンドバトルRPG">
+  <title>DAWN QUEST III</title>
+  <style>
+    :root {
+      --black:#000; --ink:#0a0a1a; --panel:#1a1a2e; --white:#fcfcfc;
+      --blue:#0058f8; --border:#7878f8; --yellow:#f8b800; --red:#e83800;
+      --green:#00a800; --purple:#6844fc; --gray:#888; --shadow:#000;
+    }
+    *,*::before,*::after {
+      box-sizing:border-box; touch-action:none; -webkit-tap-highlight-color:transparent;
+      -webkit-touch-callout:none; -webkit-user-select:none; user-select:none;
+      -webkit-user-drag:none;
+    }
+    ::selection { background:transparent; color:inherit; }
+    html,body {
+      margin:0; width:100%; height:100%; overflow:hidden; position:fixed;
+      overscroll-behavior:none; background:var(--black);
+    }
+    body {
+      display:flex; justify-content:center; color:var(--white);
+      padding:env(safe-area-inset-top) env(safe-area-inset-right)
+        env(safe-area-inset-bottom) env(safe-area-inset-left);
+    }
+    body::after {
+      content:""; position:fixed; inset:0; z-index:99; pointer-events:none;
+      background:repeating-linear-gradient(0deg,transparent,transparent 2px,rgba(0,0,0,.13) 2px,rgba(0,0,0,.13) 4px);
+    }
+    #app {
+      width:min(100%,430px); height:100%; display:grid;
+      grid-template-rows:minmax(240px,1fr) auto auto; background:var(--ink);
+    }
+    #screen-wrap {
+      min-height:0; display:flex; align-items:center; justify-content:center;
+      background:var(--black); border:3px solid var(--border); position:relative;
+    }
+    #game {
+      width:256px; height:240px; display:block; image-rendering:pixelated;
+      image-rendering:crisp-edges; background:#001858;
+    }
+    #start-layer {
+      position:absolute; inset:0; display:flex; align-items:flex-end; justify-content:center;
+      padding-bottom:18px; pointer-events:none;
+    }
+    #start-layer.hidden { display:none; }
+    button {
+      border:3px solid var(--white); border-radius:0; margin:0; padding:0;
+      background:var(--blue); box-shadow:4px 4px 0 var(--shadow); cursor:pointer;
+      min-height:58px; color:transparent; position:relative;
+    }
+    button:active,.pressed { transform:translate(2px,2px); box-shadow:2px 2px 0 var(--shadow); filter:brightness(1.25); }
+    button:disabled { background:#303040; border-color:var(--gray); box-shadow:2px 2px 0 #000; opacity:.7; }
+    button canvas { width:100%; height:20px; image-rendering:pixelated; pointer-events:none; }
+    #start-btn {
+      width:150px; min-height:54px; pointer-events:auto; background:var(--yellow);
+      animation:blink 1s step-end infinite;
+    }
+    #commands {
+      display:grid; grid-template-columns:1fr 1fr; gap:7px; padding:8px 10px;
+      background:var(--panel); border-left:3px solid var(--border);
+      border-right:3px solid var(--border);
+    }
+    .cmd { min-height:60px; }
+    .cmd:nth-child(2) { background:var(--purple); }
+    .cmd:nth-child(3) { background:var(--green); }
+    .cmd:nth-child(4) { background:#3838b8; }
+    #utility {
+      display:grid; grid-template-columns:1fr 62px; gap:7px; padding:0 10px 9px;
+      background:var(--panel); border:3px solid var(--border); border-top:0;
+    }
+    #hint {
+      min-height:42px; display:flex; align-items:center; justify-content:center;
+      border:2px solid #3838b8; background:#0a0a1a;
+    }
+    #hint canvas { width:min(100%,250px); height:16px; image-rendering:pixelated; }
+    #mute { min-height:42px; background:#202040; border-width:2px; }
+    @keyframes blink { 0%,49%{opacity:1} 50%,100%{opacity:.45} }
+    @media (max-height:570px) {
+      #app { grid-template-rows:240px auto auto; }
+      .cmd { min-height:49px; } #commands { padding:5px 8px; gap:5px; }
+      #utility { padding:0 8px 5px; } #hint,#mute { min-height:34px; }
+    }
+  </style>
+</head>
+<body>
+  <main id="app" aria-label="DAWN QUEST III">
+    <section id="screen-wrap">
+      <canvas id="game" width="256" height="240" aria-label="ゲーム画面"></canvas>
+      <div id="start-layer">
+        <button id="start-btn" type="button" aria-label="ゲーム開始"><canvas width="120" height="20"></canvas></button>
+      </div>
+    </section>
+    <section id="commands" aria-label="戦闘コマンド">
+      <button class="cmd" data-action="attack" type="button" aria-label="攻撃"><canvas width="120" height="20"></canvas></button>
+      <button class="cmd" data-action="magic" type="button" aria-label="魔法"><canvas width="120" height="20"></canvas></button>
+      <button class="cmd" data-action="heal" type="button" aria-label="回復"><canvas width="120" height="20"></canvas></button>
+      <button class="cmd" data-action="guard" type="button" aria-label="防御"><canvas width="120" height="20"></canvas></button>
+    </section>
+    <section id="utility">
+      <div id="hint"><canvas width="250" height="16" aria-label="キーボード: 1から4、Mでミュート"></canvas></div>
+      <button id="mute" type="button" aria-label="音声切替"><canvas width="58" height="20"></canvas></button>
+    </section>
+  </main>
+  <script>
+  (() => {
+    "use strict";
+
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d", { alpha:false });
+    ctx.imageSmoothingEnabled = false;
+
+    const FONT = {
+      "A":["01110","10001","10001","11111","10001","10001","10001"],
+      "B":["11110","10001","10001","11110","10001","10001","11110"],
+      "C":["01111","10000","10000","10000","10000","10000","01111"],
+      "D":["11110","10001","10001","10001","10001","10001","11110"],
+      "E":["11111","10000","10000","11110","10000","10000","11111"],
+      "F":["11111","10000","10000","11110","10000","10000","10000"],
+      "G":["01111","10000","10000","10111","10001","10001","01111"],
+      "H":["10001","10001","10001","11111","10001","10001","10001"],
+      "I":["11111","00100","00100","00100","00100","00100","11111"],
+      "J":["00111","00010","00010","00010","10010","10010","01100"],
+      "K":["10001","10010","10100","11000","10100","10010","10001"],
+      "L":["10000","10000","10000","10000","10000","10000","11111"],
+      "M":["10001","11011","10101","10101","10001","10001","10001"],
+      "N":["10001","11001","10101","10011","10001","10001","10001"],
+      "O":["01110","10001","10001","10001","10001","10001","01110"],
+      "P":["11110","10001","10001","11110","10000","10000","10000"],
+      "Q":["01110","10001","10001","10001","10101","10010","01101"],
+      "R":["11110","10001","10001","11110","10100","10010","10001"],
+      "S":["01111","10000","10000","01110","00001","00001","11110"],
+      "T":["11111","00100","00100","00100","00100","00100","00100"],
+      "U":["10001","10001","10001","10001","10001","10001","01110"],
+      "V":["10001","10001","10001","10001","10001","01010","00100"],
+      "W":["10001","10001","10001","10101","10101","10101","01010"],
+      "X":["10001","10001","01010","00100","01010","10001","10001"],
+      "Y":["10001","10001","01010","00100","00100","00100","00100"],
+      "Z":["11111","00001","00010","00100","01000","10000","11111"],
+      "0":["01110","10001","10011","10101","11001","10001","01110"],
+      "1":["00100","01100","00100","00100","00100","00100","01110"],
+      "2":["01110","10001","00001","00010","00100","01000","11111"],
+      "3":["11110","00001","00001","01110","00001","00001","11110"],
+      "4":["00010","00110","01010","10010","11111","00010","00010"],
+      "5":["11111","10000","10000","11110","00001","00001","11110"],
+      "6":["01110","10000","10000","11110","10001","10001","01110"],
+      "7":["11111","00001","00010","00100","01000","01000","01000"],
+      "8":["01110","10001","10001","01110","10001","10001","01110"],
+      "9":["01110","10001","10001","01111","00001","00001","01110"],
+      ":":["00000","00100","00100","00000","00100","00100","00000"],
+      "!":["00100","00100","00100","00100","00100","00000","00100"],
+      "-":["00000","00000","00000","11111","00000","00000","00000"],
+      "/":["00001","00010","00010","00100","01000","01000","10000"],
+      ".":["00000","00000","00000","00000","00000","00100","00100"],
+      "?":["01110","10001","00001","00010","00100","00000","00100"],
+      " ":["00000","00000","00000","00000","00000","00000","00000"]
+    };
+
+    function text(target, value, x, y, color="#fcfcfc", scale=1, center=false) {
+      const c = target.getContext ? target.getContext("2d") : target;
+      const width = value.length * 6 * scale - scale;
+      let ox = center ? (x - width / 2) | 0 : x | 0;
+      c.fillStyle = color;
+      for (const ch of value.toUpperCase()) {
+        const glyph = FONT[ch] || FONT["?"];
+        for (let gy=0; gy<7; gy++) for (let gx=0; gx<5; gx++) {
+          if (glyph[gy][gx] === "1") c.fillRect(ox + gx*scale, (y|0) + gy*scale, scale, scale);
+        }
+        ox += 6 * scale;
+      }
+    }
+
+    function labelCanvas(el, label, color="#fcfcfc") {
+      const c = el.querySelector("canvas");
+      const x = c.width / 2;
+      const scale = label.length > 11 ? 1 : 2;
+      c.getContext("2d").clearRect(0,0,c.width,c.height);
+      text(c, label, x, scale===2 ? 3 : 6, color, scale, true);
+    }
+
+    const startLayer = document.getElementById("start-layer");
+    const startBtn = document.getElementById("start-btn");
+    const commands = [...document.querySelectorAll(".cmd")];
+    const muteBtn = document.getElementById("mute");
+    labelCanvas(startBtn, "START", "#000000");
+    ["ATTACK","MAGIC","HEAL","GUARD"].forEach((v,i) => labelCanvas(commands[i], `${i+1} ${v}`));
+    text(document.querySelector("#hint canvas"), "KEYS 1-4 / M SOUND", 125, 5, "#888888", 1, true);
+
+    let muted = false;
+    try { muted = localStorage.getItem("dq3mini-muted") === "1"; } catch (_) {}
+    function updateMuteLabel() { labelCanvas(muteBtn, muted ? "OFF" : "ON", muted ? "#888888" : "#f8b800"); }
+    updateMuteLabel();
+
+    let audio = null, master = null, bgmTimer = 0, beat = 0;
+    const MELODY = [659,0,784,880,784,659,587,659,523,0,587,659,587,523,494,523];
+    const HARMONY = [392,0,440,523,440,392,349,392,330,0,349,392,349,330,294,330];
+    const BASS = [131,131,147,147,110,110,123,123,131,131,147,147,98,110,123,123];
+
+    function initAudio() {
+      if (!audio) {
+        audio = new (window.AudioContext || window.webkitAudioContext)();
+        master = audio.createGain();
+        master.gain.value = muted ? 0 : 0.18;
+        master.connect(audio.destination);
+        const buffer = audio.createBuffer(1,1,22050);
+        const src = audio.createBufferSource();
+        src.buffer = buffer; src.connect(master); src.start();
+      }
+      if (audio.state === "suspended") audio.resume();
+    }
+
+    function tone(freq, duration, type="square", volume=.12, slide=0, delay=0) {
+      if (!audio || muted || !freq) return;
+      const t = audio.currentTime + delay;
+      const osc = audio.createOscillator(), gain = audio.createGain();
+      osc.type = type; osc.frequency.setValueAtTime(freq,t);
+      if (slide) osc.frequency.exponentialRampToValueAtTime(Math.max(30,freq+slide),t+duration);
+      gain.gain.setValueAtTime(0.0001,t);
+      gain.gain.exponentialRampToValueAtTime(volume,t+.01);
+      gain.gain.exponentialRampToValueAtTime(0.0001,t+duration);
+      osc.connect(gain); gain.connect(master); osc.start(t); osc.stop(t+duration+.02);
+    }
+
+    function noise(duration=.05, volume=.05) {
+      if (!audio || muted) return;
+      const size = Math.max(1,(audio.sampleRate*duration)|0);
+      const buffer = audio.createBuffer(1,size,audio.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i=0;i<size;i++) data[i] = Math.random()*2-1;
+      const src = audio.createBufferSource(), gain = audio.createGain();
+      gain.gain.setValueAtTime(volume,audio.currentTime);
+      gain.gain.exponentialRampToValueAtTime(.0001,audio.currentTime+duration);
+      src.buffer=buffer; src.connect(gain); gain.connect(master); src.start();
+    }
+
+    function sfx(name) {
+      if (name==="select") tone(740,.05,"square",.1,120);
+      if (name==="attack") { tone(180,.08,"square",.14,500); noise(.06,.07); }
+      if (name==="magic") [523,659,784].forEach((n,i)=>tone(n,.18,"square",.09,180,i*.05));
+      if (name==="heal") [392,523,659,784].forEach((n,i)=>tone(n,.2,"triangle",.12,0,i*.07));
+      if (name==="hit") { tone(110,.13,"sawtooth",.16,-60); noise(.12,.12); }
+      if (name==="win") [523,659,784,1047].forEach((n,i)=>tone(n,.35,"square",.12,0,i*.1));
+      if (name==="lose") [330,294,262,196].forEach((n,i)=>tone(n,.35,"triangle",.12,0,i*.12));
+    }
+
+    function bgmStep() {
+      if (!audio || muted || state==="title") return;
+      const i = beat++ % 16;
+      tone(MELODY[i],.12,"square",.055);
+      tone(HARMONY[i],.11,"square",.035);
+      tone(BASS[i],.14,"triangle",.09);
+      if (i%4===0) { tone(72,.07,"sine",.11,-30); noise(.035,.045); }
+      else if (i%4===2) noise(.045,.03);
+    }
+
+    function startBgm() {
+      clearInterval(bgmTimer);
+      beat=0; bgmTimer=setInterval(bgmStep,150);
+    }
+
+    const partySprites = [
+      { colors:["#000","#fcfcfc","#0058f8","#f8b800"], rows:["..1111..",".122221.","12233221","12333321",".223322.","..2332..","..2332..",".223322.","22.22.22","2..22..2"] },
+      { colors:["#000","#fcfcfc","#e83800","#f8b800"], rows:["..333...","..222...","1222221.","1223321.","1222221.","..222...","..222...","1222221.","22.22.22","2..22..2"] },
+      { colors:["#000","#fcfcfc","#00a800","#7878f8"], rows:["..1111..",".133331.","13322331","13222231",".332233.","..3223..","..3333..",".333333.","33.33.33","3..33..3"] },
+      { colors:["#000","#fcfcfc","#6844fc","#f8b800"], rows:["...33...","..3333..",".333333.","11122111",".122221.","..1111..","..1331..",".133331.","11.11.11","1..11..1"] }
+    ];
+    const enemies = [
+      {name:"SLIME", max:42, power:8, color:"#00e8d8", shape:["....1111....","..11222211..",".1222222221.","122222222221","122223322221","122222222221",".1222222221.","..11111111.."]},
+      {name:"GOLEM", max:66, power:11, color:"#f87858", shape:["..11111111..",".1222222221.","122133331221","122333333221",".1222222221.","..12222221..",".1122222211.","11..1111..11","1...1..1...1"]},
+      {name:"WYVERN", max:92, power:14, color:"#00a800", shape:["1..........1","11...22...11",".1122222211.","..12233221..","...222222...","..11222211..",".11..22..11.","1....22....1","....1..1...."]},
+      {name:"DARK LORD", max:168, power:18, color:"#6844fc", shape:["1..1....1..1",".1111111111.","..12222221..",".1223333221.","122222222221","122332233221",".1222222221.","..11222211..",".11.1221.11.","11..1..1..11"]}
+    ];
+
+    let state="title", level=1, hp=92, maxHp=92, mp=28, maxMp=28;
+    let enemyIndex=0, enemyHp=0, intent="STRIKE", message="TAP START", busy=false;
+    let guarded=false, gameStart=0, timeLeft=180, flash=0, shake=0, errorFlag=false;
+
+    function resetGame() {
+      level=1; maxHp=92; hp=maxHp; maxMp=28; mp=maxMp;
+      enemyIndex=0; enemyHp=enemies[0].max; intent=nextIntent();
+      message="THE QUEST BEGINS"; busy=false; guarded=false;
+      gameStart=performance.now(); timeLeft=180; state="battle";
+      commands.forEach(b=>b.disabled=false);
+    }
+
+    function nextIntent() {
+      const r=Math.random();
+      if (r<.2) return "WARD";
+      if (r<.45) return "POWER HIT";
+      return "STRIKE";
+    }
+
+    function vibrate(ms=15) { if (navigator.vibrate) navigator.vibrate(ms); }
+    function setBusy(value) { busy=value; commands.forEach(b=>b.disabled=value || state!=="battle"); }
+
+    function act(action) {
+      if (state!=="battle" || busy || errorFlag) return;
+      initAudio(); vibrate(); sfx("select"); setBusy(true);
+      const enemy=enemies[enemyIndex];
+      let damage=0;
+      if (action==="attack") {
+        damage=13+level*4+((Math.random()*7)|0);
+        if (intent==="WARD") damage=(damage*.48)|0;
+        enemyHp=Math.max(0,enemyHp-damage); message=`HEROES HIT ${damage}`; sfx("attack"); flash=8;
+      } else if (action==="magic") {
+        if (mp<7) { message="NOT ENOUGH MP"; setBusy(false); sfx("hit"); return; }
+        mp-=7; damage=25+level*6+((Math.random()*9)|0);
+        if (intent==="WARD") damage=(damage*.65)|0;
+        enemyHp=Math.max(0,enemyHp-damage); message=`STARFIRE ${damage}`; sfx("magic"); flash=12;
+      } else if (action==="heal") {
+        if (mp<6) { message="NOT ENOUGH MP"; setBusy(false); sfx("hit"); return; }
+        mp-=6; const gain=Math.min(maxHp-hp,25+level*5);
+        hp+=gain; message=`HEAL ${gain} HP`; sfx("heal");
+      } else {
+        guarded=true; mp=Math.min(maxMp,mp+5); message="PARTY GUARDS"; sfx("heal");
+      }
+      if (enemyHp<=0) setTimeout(winBattle,620);
+      else setTimeout(enemyTurn,680);
+    }
+
+    function enemyTurn() {
+      if (state!=="battle") return;
+      const enemy=enemies[enemyIndex];
+      if (intent==="WARD") {
+        message=`${enemy.name} WAITS`; sfx("select");
+      } else {
+        let damage=enemy.power+((Math.random()*6)|0);
+        if (intent==="POWER HIT") damage=(damage*1.75)|0;
+        if (guarded) damage=Math.max(1,(damage*.28)|0);
+        hp=Math.max(0,hp-damage); message=`${enemy.name} HITS ${damage}`;
+        sfx("hit"); shake=10; flash=6; vibrate(30);
+      }
+      guarded=false;
+      if (hp<=0) { setTimeout(()=>endGame(false,"PARTY FALLEN"),650); return; }
+      intent=nextIntent(); setTimeout(()=>{ if(state==="battle"){ message=`NEXT: ${intent}`; setBusy(false); } },550);
+    }
+
+    function winBattle() {
+      if (state!=="battle") return;
+      sfx("win");
+      if (enemyIndex===enemies.length-1) { endGame(true,"DARKNESS ENDS"); return; }
+      enemyIndex++; level++;
+      maxHp+=12; maxMp+=5; hp=maxHp; mp=maxMp;
+      enemyHp=enemies[enemyIndex].max; intent=nextIntent();
+      message=`LEVEL ${level}  FULL RESTORE`;
+      setTimeout(()=>{ if(state==="battle"){ message=`${enemies[enemyIndex].name} APPEARS`; setBusy(false); } },900);
+    }
+
+    function endGame(win, msg) {
+      state=win?"victory":"gameover"; message=msg; setBusy(true);
+      win?sfx("win"):sfx("lose");
+      startLayer.classList.remove("hidden"); labelCanvas(startBtn,"RETRY","#000000");
+    }
+
+    startBtn.addEventListener("pointerdown", e => {
+      e.preventDefault();
+      if (e.isTrusted) startBtn.setPointerCapture(e.pointerId);
+      initAudio(); sfx("select"); startLayer.classList.add("hidden");
+      resetGame(); startBgm();
+    });
+    commands.forEach(btn => btn.addEventListener("pointerdown", e => {
+      e.preventDefault();
+      if (e.isTrusted) btn.setPointerCapture(e.pointerId);
+      act(btn.dataset.action);
+    }));
+    muteBtn.addEventListener("pointerdown", e => {
+      e.preventDefault(); initAudio(); muted=!muted;
+      if (master) master.gain.value=muted?0:.18;
+      try { localStorage.setItem("dq3mini-muted",muted?"1":"0"); } catch (_) {}
+      updateMuteLabel(); vibrate(8);
+    });
+    document.addEventListener("keydown", e => {
+      const map={"Digit1":"attack","Digit2":"magic","Digit3":"heal","Digit4":"guard"};
+      if (map[e.code]) { e.preventDefault(); act(map[e.code]); }
+      if (e.code==="KeyM") { e.preventDefault(); muteBtn.dispatchEvent(new PointerEvent("pointerdown")); }
+      if ((e.code==="Enter"||e.code==="Space") && state!=="battle") { e.preventDefault(); startBtn.dispatchEvent(new PointerEvent("pointerdown")); }
+    });
+
+    let lastTouchEnd=0;
+    document.addEventListener("touchmove",e=>e.preventDefault(),{passive:false});
+    document.addEventListener("touchend",e=>{const n=Date.now();if(n-lastTouchEnd<=300)e.preventDefault();lastTouchEnd=n;},{passive:false});
+    document.addEventListener("dblclick",e=>e.preventDefault());
+    document.addEventListener("contextmenu",e=>e.preventDefault());
+    document.addEventListener("selectstart",e=>e.preventDefault());
+    document.addEventListener("dragstart",e=>e.preventDefault());
+    document.addEventListener("visibilitychange",()=>{if(!document.hidden&&audio&&audio.state==="suspended")audio.resume();});
+    window.addEventListener("pageshow",()=>{if(audio&&audio.state==="suspended")audio.resume();});
+    window.addEventListener("error",()=>{errorFlag=true;message="SYSTEM ERROR";setBusy(true);});
+
+    function rect(x,y,w,h,color) { ctx.fillStyle=color; ctx.fillRect(x|0,y|0,w|0,h|0); }
+    function drawSprite(sprite,x,y,flip=false,frame=0) {
+      const rows=sprite.rows, colors=sprite.colors || ["#000","#000",sprite.color,"#fcfcfc"];
+      const bob=frame%3===1?-1:0;
+      for(let sy=0;sy<rows.length;sy++) for(let sx=0;sx<rows[sy].length;sx++) {
+        const ch=rows[sy][sx]; if(ch===".")continue;
+        const px=flip?(rows[sy].length-1-sx):sx;
+        rect(x+px*2,y+sy*2+bob,2,2,colors[Number(ch)]||"#fcfcfc");
+      }
+    }
+
+    function drawBackground(now) {
+      rect(0,0,256,240,"#001858");
+      const drift=((now/700)|0)%256;
+      for(let i=0;i<22;i++) {
+        const x=(i*47-drift+512)%256, y=12+(i*29)%82;
+        rect(x,y,2,2,i%3?"#fcfcfc":"#f8b800");
+      }
+      const far=((now/220)|0)%32;
+      for(let x=-32;x<288;x+=32) {
+        const h=18+((x/32+8)&1)*8;
+        rect(x-far,112-h,32,h,"#3838b8");
+        rect(x+8-far,104-h,16,8,"#7878f8");
+      }
+      const near=((now/90)|0)%24;
+      for(let x=-24;x<280;x+=24) {
+        const h=14+((x/24+9)%3)*5;
+        rect(x-near,124-h,24,h,"#101030");
+        rect(x+4-near,120-h,16,4,"#6844fc");
+      }
+      rect(0,124,256,36,"#004000");
+      for(let y=124;y<160;y+=8) for(let x=0;x<256;x+=8) {
+        rect(x,y,4,2,((x+y)/8)&1?"#00a800":"#006800");
+      }
+    }
+
+    function bar(x,y,w,current,max,color) {
+      const blocks=10, gap=1, bw=((w-(blocks-1)*gap)/blocks)|0;
+      const filled=Math.max(0,Math.ceil(current/max*blocks));
+      for(let i=0;i<blocks;i++) rect(x+i*(bw+gap),y,bw,5,i<filled?color:"#202028");
+    }
+
+    function drawBattle(now) {
+      drawBackground(now);
+      const frame=((now/240)|0)%3;
+      partySprites.forEach((s,i)=>drawSprite(s,13+i*22,100+(i%2)*2,false,frame+i));
+      const enemy=enemies[enemyIndex];
+      const enemySprite={rows:enemy.shape,colors:["#000","#000",enemy.color,"#fcfcfc"]};
+      drawSprite(enemySprite,184,94,false,frame);
+      rect(4,4,248,39,"#000");
+      rect(5,5,246,37,"#1a1a2e");
+      text(ctx,`LV ${level}`,10,9,"#f8b800",1);
+      text(ctx,`TIME ${String(Math.max(0,Math.ceil(timeLeft))).padStart(3,"0")}`,166,9,"#fcfcfc",1);
+      text(ctx,`HP ${hp}/${maxHp}`,10,20,"#fcfcfc",1); bar(82,21,70,hp,maxHp,"#e83800");
+      text(ctx,`MP ${mp}/${maxMp}`,10,31,"#fcfcfc",1); bar(82,32,70,mp,maxMp,"#0058f8");
+      text(ctx,enemy.name,202,48,enemy.color,1,true);
+      bar(158,58,88,enemyHp,enemy.max,"#f8b800");
+      rect(4,165,248,71,"#000"); rect(7,168,242,65,"#1a1a2e");
+      text(ctx,`NEXT: ${intent}`,128,174,intent==="POWER HIT"?"#e83800":"#f8b800",1,true);
+      text(ctx,message.slice(0,34),128,190,"#fcfcfc",1,true);
+      text(ctx,`FOE ${enemyIndex+1}/4`,128,211,"#888888",1,true);
+      if (flash>0 && flash--%2===0) { ctx.globalAlpha=.28;rect(0,0,256,160,"#fcfcfc");ctx.globalAlpha=1; }
+    }
+
+    function drawTitle(now) {
+      drawBackground(now);
+      text(ctx,"DAWN",128,48,"#f8b800",3,true);
+      text(ctx,"QUEST",128,76,"#fcfcfc",3,true);
+      text(ctx,"III",128,106,"#e83800",3,true);
+      partySprites.forEach((s,i)=>drawSprite(s,72+i*28,132,false,((now/250)|0)+i));
+      text(ctx,"3 MINUTE RPG",128,170,"#00e8d8",1,true);
+      text(ctx,"ORIGINAL 8-BIT ADVENTURE",128,187,"#888888",1,true);
+    }
+
+    function drawEnd(now) {
+      drawBackground(now);
+      const win=state==="victory";
+      text(ctx,win?"VICTORY":"GAME OVER",128,58,win?"#f8b800":"#e83800",2,true);
+      text(ctx,message,128,91,"#fcfcfc",1,true);
+      text(ctx,`LEVEL ${level}`,128,111,"#00e8d8",1,true);
+      text(ctx,`TIME ${String(Math.max(0,Math.ceil(timeLeft))).padStart(3,"0")}`,128,126,"#fcfcfc",1,true);
+      if(win) partySprites.forEach((s,i)=>drawSprite(s,72+i*28,148,false,((now/150)|0)+i));
+      text(ctx,"TAP RETRY",128,190,"#f8b800",1,true);
+    }
+
+    function loop(now) {
+      if (state==="battle") {
+        timeLeft=Math.max(0,180-(now-gameStart)/1000);
+        if(timeLeft<=0) endGame(false,"TIME IS OVER");
+      }
+      ctx.save();
+      if(shake>0){ctx.translate((Math.random()*5-2)|0,(Math.random()*5-2)|0);shake--;}
+      if(state==="title") drawTitle(now);
+      else if(state==="battle") drawBattle(now);
+      else drawEnd(now);
+      ctx.restore();
+      requestAnimationFrame(loop);
+    }
+    setBusy(true);
+    requestAnimationFrame(loop);
+  })();
+  </script>
+</body>
+</html>
